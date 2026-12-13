@@ -1,0 +1,38 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - run: |
+          unzip -o astracode.zip
+          npm install
+          mkdir -p www/lib
+          cp -r node_modules/codemirror www/cm
+          cp node_modules/marked/marked.min.js node_modules/js-beautify/js/lib/beautify*.js www/lib/
+          npx cap add android
+          sed -i 's/minSdkVersion = 22/minSdkVersion = 24/' android/variables.gradle
+          R=android/app/src/main/res
+          rm -rf $R/mipmap-anydpi-v26
+          for f in $R/mipmap-*/ic_launcher*.png; do cp icon.png $f; done
+          cd android && chmod +x gradlew && ./gradlew assembleDebug assembleRelease
+      - name: Tanda tangan release
+        env:
+          KS: ${{ secrets.KEYSTORE_B64 }}
+          PW: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          mkdir out
+          cp android/app/build/outputs/apk/debug/*.apk out/
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > k.jks
+            B=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+            $B/zipalign -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk a.apk
+            $B/apksigner sign --ks k.jks --ks-pass env:PW --out out/astracode-release.apk a.apk
+          fi
+      - uses: actions/upload-artifact@v4
+        with: {name: AstraCode-APK, path: out/*.apk}
